@@ -199,6 +199,11 @@ class RunControls:
         elif "rows" in r:
             lines.append(f"读取行数：{r['rows']:,}")
             lines.append(f"导出行数：{r['kept']:,}")
+        elif "total_rows" in r:
+            lines.append(f"数据行数：{r['total_rows']:,}")
+            lines.append(f"头像链接数：{r['with_avatar']:,}")
+            lines.append(f"成功下载：{r['downloaded']:,}")
+            lines.append(f"下载失败：{r['failed']:,}")
         else:
             lines.append(f"读取行数：{r.get('processed', 0):,}")
             lines.append(f"输出行数：{r.get('kept', 0):,}")
@@ -263,7 +268,8 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self._nav_btns = []
         nav_items = [("合并文件", "合并多个 txt"), ("清洗整理", "正则 / 排序 / 乱序"),
-                     ("提取首列", "xlsx / csv 第一列"), ("差集去重", "A − B 去重")]
+                     ("提取首列", "xlsx / csv 第一列"), ("差集去重", "A − B 去重"),
+                     ("头像嵌入", "下载头像到最后一列")]
         for text, _desc in nav_items:
             btn = QPushButton(text)
             btn.setObjectName("navBtn")
@@ -294,6 +300,7 @@ class MainWindow(QMainWindow):
             "clean": self._build_clean_page(),
             "extract": self._build_extract_page(),
             "diff": self._build_diff_page(),
+            "avatar": self._build_avatar_page(),
         }
         for page in self.pages.values():
             self.content_lay.addWidget(page)
@@ -310,7 +317,7 @@ class MainWindow(QMainWindow):
         self._switch(0)
 
     def _switch(self, idx: int):
-        key = ["merge", "clean", "extract", "diff"][idx]
+        key = ["merge", "clean", "extract", "diff", "avatar"][idx]
         for k, page in self.pages.items():
             page.setVisible(k == key)
 
@@ -337,23 +344,22 @@ class MainWindow(QMainWindow):
         parent_lay.addWidget(d)
         parent_lay.addSpacing(4)
 
-    def _output_row(self, default_suffix: str):
+    def _output_row(self, default_suffix: str, filt: str = "文本文件 (*.txt)"):
         """输出路径行：可编辑输入框 + 浏览按钮。"""
         edit = QLineEdit()
         edit.setPlaceholderText("留空则自动生成到首个输入文件同目录")
         browse = QPushButton("浏览…")
         browse.setObjectName("ghost")
-        browse.clicked.connect(lambda: self._pick_output(edit, default_suffix))
+        browse.clicked.connect(lambda: self._pick_output(edit, default_suffix, filt))
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(edit, 1)
         row.addWidget(browse)
         return edit, row
 
-    def _pick_output(self, edit: QLineEdit, suffix: str):
+    def _pick_output(self, edit: QLineEdit, suffix: str, filt: str):
         default = edit.text().strip() or f"输出{suffix}"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "选择输出文件", default, "文本文件 (*.txt)")
+        path, _ = QFileDialog.getSaveFileName(self, "选择输出文件", default, filt)
         if path:
             edit.setText(path)
 
@@ -670,6 +676,63 @@ class MainWindow(QMainWindow):
         self.diff_out.setText(out)
         self.diff_run.start(core.diff_files, a, b, out,
                             dedup_within_a=self.diff_dedup_a.isChecked())
+
+    # ------------------------------------------------------------------ #
+    # 页 5：头像嵌入
+    # ------------------------------------------------------------------ #
+    def _build_avatar_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        self._page_header("头像嵌入", "下载表格中「头像」列的图片，嵌入到最后一列，并删除原链接列。", lay)
+
+        card, cl = self._card("输入文件")
+        self.avatar_in = DropLineEdit()
+        self.avatar_in.fileDropped.connect(self.avatar_in.setText)
+        self._with_browse(self.avatar_in, cl, XLSX_FILTER)
+        lay.addWidget(card)
+
+        card2, cl2 = self._card("选项")
+        size_row = QHBoxLayout()
+        size_row.setSpacing(8)
+        size_row.addWidget(QLabel("头像显示尺寸"))
+        self.avatar_size = QComboBox()
+        for label, val in [("40 × 40", 40), ("50 × 50（推荐）", 50),
+                           ("80 × 80", 80), ("100 × 100", 100)]:
+            self.avatar_size.addItem(label, val)
+        self.avatar_size.setCurrentIndex(1)
+        size_row.addWidget(self.avatar_size)
+        size_row.addStretch(1)
+        cl2.addLayout(size_row)
+        hint = QLabel("说明：自动识别表头含「头像」的列（值为 http 链接），并发下载所有头像、"
+                      "统一缩放后嵌入到最后一列，并彻底删除原链接列。输出为 .xlsx 文件。")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        cl2.addWidget(hint)
+        lay.addWidget(card2)
+
+        card3, cl3 = self._card("输出文件")
+        self.avatar_out, out_row = self._output_row("_带头像.xlsx", "Excel 文件 (*.xlsx)")
+        cl3.addLayout(out_row)
+        lay.addWidget(card3)
+
+        self.avatar_run = RunControls("开始处理", self.avatar_out)
+        self.avatar_run.run_btn.clicked.connect(self._run_avatar)
+        lay.addWidget(self.avatar_run.widget)
+        lay.addStretch(1)
+        return page
+
+    def _run_avatar(self):
+        src = self.avatar_in.text().strip()
+        if not src:
+            QMessageBox.warning(self, "提示", "请先选择输入文件。")
+            return
+        out = self.avatar_out.text().strip() or self._auto_output(src, "_带头像.xlsx")
+        self.avatar_out.setText(out)
+        size = int(self.avatar_size.currentData())
+        self.avatar_run.start(core.embed_avatars, src, out,
+                              avatar_size=size, max_workers=20)
 
     # -- 通用 ------------------------------------------------------------------ #
     @staticmethod

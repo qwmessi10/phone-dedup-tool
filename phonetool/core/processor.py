@@ -388,3 +388,201 @@ def diff_files(file_a, file_b, output, dedup_within_a=True, encoding="auto",
 
     return {"a_processed": a_processed, "b_loaded": b_loaded,
             "kept": kept, "output": output}
+
+
+# --------------------------------------------------------------------------- #
+# 5. 下载头像并嵌入到 xlsx 最后一列（同时移除头像链接列）
+# --------------------------------------------------------------------------- #
+def _read_table(path):
+    """读取 csv / xlsx / xls，返回 (表头 list, 数据行 list[list])。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".csv":
+        return _read_csv_table(path)
+    if ext in (".xlsx", ".xlsm"):
+        return _read_xlsx_table(path)
+    if ext == ".xls":
+        return _read_xls_table(path)
+    raise ValueError(f"不支持的文件类型：{ext}（仅支持 xlsx / xlsm / xls / csv）")
+
+
+def _read_csv_table(path):
+    enc = sniff_encoding(path)
+    with open(path, "r", encoding=enc, errors="replace", newline="") as f:
+        rows = [list(row) for row in csv.reader(f)]
+    if not rows:
+        return [], []
+    header = [str(h).strip().lstrip("\ufeff") for h in rows[0]]
+    return header, rows[1:]
+
+
+def _read_xlsx_table(path):
+    from openpyxl import load_workbook
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:
+        ws = wb.active
+        rows = [list(row) for row in ws.iter_rows(values_only=True)]
+    finally:
+        wb.close()
+    if not rows:
+        return [], []
+    header = [str(h).strip() if h is not None else "" for h in rows[0]]
+    return header, rows[1:]
+
+
+def _read_xls_table(path):
+    try:
+        import xlrd
+    except ImportError as e:  # pragma: no cover
+        raise RuntimeError("读取 .xls 需要先安装 xlrd：pip install xlrd") from e
+    book = xlrd.open_workbook(path)
+    sh = book.sheet_by_index(0)
+    rows = [[sh.cell_value(i, c) for c in range(sh.ncols)]
+            for i in range(sh.nrows)]
+    if not rows:
+        return [], []
+    header = [str(h).strip() if h is not None else "" for h in rows[0]]
+    return header, rows[1:]
+
+
+def _find_avatar_col(header, rows):
+    """定位「头像」列：优先表头含「头像」；兜底找值为 http 链接的列。"""
+    for i, h in enumerate(header):
+        if "头像" in h:
+            return i
+    for i in range(len(header)):
+        vals = [str(r[i]) for r in rows
+                if i < len(r) and r[i] not in (None, "")]
+        if vals and all(str(v).startswith("http") for v in vals[:50]):
+            return i
+    raise ValueError("未找到「头像」列：请确认表头含「头像」，且该列值为 http 开头的链接")
+
+
+def _download(url, timeout=25, retries=1):
+    import requests
+    for _ in range(retries + 1):
+        try:
+            r = requests.get(url, timeout=timeout,
+                             headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code == 200 and r.content:
+                return r.content
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _to_png(data, size):
+    """把下载的图片字节统一缩放为 size×size 的 RGB PNG，返回 PNG 字节。"""
+    from io import BytesIO
+    from PIL import Image
+    try:
+        img = Image.open(BytesIO(data))
+        img.load()
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img = img.resize((size, size), Image.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, "PNG")
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def embed_avatars(input_path, output_path, avatar_size=50, max_workers=20,
+                  progress=None, cancel=None, phase=None):
+    """下载表格中「头像」列的所有图片，嵌入到输出 xlsx 的最后一列，并删除链接列。
+
+    input_path  : csv / xlsx / xls 文件
+    output_path : 输出的 .xlsx 文件（图片只能嵌入 xlsx，无法存进 csv）
+    avatar_size : 头像显示尺寸（像素，默认 50×50）
+    max_workers : 并发下载线程数
+    """
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from io import BytesIO
+
+    if phase:
+        phase("正在读取表格...")
+    header, rows = _read_table(input_path)
+    if not header:
+        raise ValueError("文件为空或没有表头")
+
+    avatar_col = _find_avatar_col(header, rows)
+
+    # 收集头像链接
+    urls = []
+    for r in rows:
+        v = r[avatar_col] if avatar_col < len(r) else None
+        v = str(v).strip() if v not in (None, "") else ""
+        urls.append(v if v.startswith("http") else "")
+
+    total = len(rows)
+    with_avatar = sum(1 for u in urls if u)
+    results = [None] * total  # 每行对应的 PNG 字节
+    done = 0
+    failed = 0
+
+    # 并发下载 + 缩放
+    def _work(idx_url):
+        idx, url = idx_url
+        if cancel and cancel():
+            return idx, None
+        data = _download(url)
+        if data is None:
+            return idx, None
+        png = _to_png(data, avatar_size)
+        if png is None:
+            return idx, None
+        return idx, png
+
+    if with_avatar:
+        if phase:
+            phase(f"正在并发下载头像（{with_avatar:,} 个）...")
+        tasks = [(i, u) for i, u in enumerate(urls) if u]
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
+            futs = [ex.submit(_work, t) for t in tasks]
+            for fut in as_completed(futs):
+                idx, png = fut.result()
+                done += 1
+                if png is None:
+                    failed += 1
+                else:
+                    results[idx] = png
+                if progress and done % 50 == 0:
+                    progress(done, done - failed)
+
+    if phase:
+        phase("正在生成 Excel 文件（嵌入头像）...")
+    new_header = [h for i, h in enumerate(header) if i != avatar_col] + ["头像"]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "数据"
+    ws.append(new_header)
+    for c in range(1, len(new_header) + 1):
+        ws.cell(row=1, column=c).font = Font(bold=True)
+
+    img_col_letter = get_column_letter(len(new_header))
+    row_height = avatar_size * 0.75 + 6  # 像素 -> point，加边距
+
+    for r_idx, row in enumerate(rows):
+        _check_cancel(cancel)
+        new_row = [v for i, v in enumerate(row) if i != avatar_col]
+        ws.append(new_row)
+        excel_row = r_idx + 2
+        png = results[r_idx]
+        if png is not None:
+            img = XLImage(BytesIO(png))
+            img.width = avatar_size
+            img.height = avatar_size
+            img.anchor = f"{img_col_letter}{excel_row}"
+            ws.add_image(img)
+        ws.row_dimensions[excel_row].height = row_height
+
+    ws.column_dimensions[img_col_letter].width = avatar_size / 7 + 2
+    wb.save(output_path)
+
+    return {"total_rows": total, "with_avatar": with_avatar,
+            "downloaded": with_avatar - failed, "failed": failed,
+            "avatar_col": header[avatar_col], "output": output_path}

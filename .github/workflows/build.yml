@@ -31,6 +31,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name PhoneDedupTool
           --hidden-import openpyxl --hidden-import xlrd
+          --hidden-import requests --hidden-import PIL
           main.py
 
       - name: Publish release (latest)

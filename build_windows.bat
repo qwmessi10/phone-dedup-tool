@@ -16,6 +16,7 @@ if exist *.spec del /q *.spec
 echo [3/3] 打包为单文件 exe...
 pyinstaller --noconfirm --clean --onefile --windowed --name "PhoneDedupTool" ^
   --hidden-import openpyxl --hidden-import xlrd ^
+  --hidden-import requests --hidden-import PIL ^
   main.py
 
 echo.
