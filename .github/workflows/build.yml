@@ -32,6 +32,7 @@ jobs:
           --name PhoneDedupTool
           --hidden-import openpyxl --hidden-import xlrd
           --hidden-import requests --hidden-import PIL
+          --exclude-module PIL.AvifImagePlugin
           main.py
 
       - name: Publish release (latest)
