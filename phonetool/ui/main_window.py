@@ -705,6 +705,19 @@ class MainWindow(QMainWindow):
         size_row.addWidget(self.avatar_size)
         size_row.addStretch(1)
         cl2.addLayout(size_row)
+
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(8)
+        speed_row.addWidget(QLabel("下载并发"))
+        self.avatar_workers = QComboBox()
+        for label, val in [("温和（20 线程）", 20), ("快速（40 线程，推荐）", 40),
+                           ("极速（64 线程）", 64)]:
+            self.avatar_workers.addItem(label, val)
+        self.avatar_workers.setCurrentIndex(1)
+        speed_row.addWidget(self.avatar_workers)
+        speed_row.addStretch(1)
+        cl2.addLayout(speed_row)
+
         hint = QLabel("说明：自动识别表头含「头像」的列（值为 http 链接），并发下载所有头像、"
                       "统一缩放后嵌入到最后一列，并彻底删除原链接列。输出为 .xlsx 文件。")
         hint.setObjectName("hint")
@@ -731,8 +744,9 @@ class MainWindow(QMainWindow):
         out = self.avatar_out.text().strip() or self._auto_output(src, "_带头像.xlsx")
         self.avatar_out.setText(out)
         size = int(self.avatar_size.currentData())
+        workers = int(self.avatar_workers.currentData())
         self.avatar_run.start(core.embed_avatars, src, out,
-                              avatar_size=size, max_workers=20)
+                              avatar_size=size, max_workers=workers)
 
     # -- 通用 ------------------------------------------------------------------ #
     @staticmethod

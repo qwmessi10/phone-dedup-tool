@@ -19,6 +19,7 @@ import csv
 import os
 import random
 import re
+import threading
 
 # 某些 CSV 单元格可能极长，放宽字段长度上限
 csv.field_size_limit(2 ** 31 - 1)
@@ -457,12 +458,24 @@ def _find_avatar_col(header, rows):
     raise ValueError("未找到「头像」列：请确认表头含「头像」，且该列值为 http 开头的链接")
 
 
+_tls = threading.local()  # 每线程一个 Session，复用 TCP 连接，避免重复 TLS 握手
+
+
+def _get_session():
+    import requests
+    if not hasattr(_tls, "session"):
+        s = requests.Session()
+        s.headers["User-Agent"] = "Mozilla/5.0"
+        _tls.session = s
+    return _tls.session
+
+
 def _download(url, timeout=25, retries=1):
     import requests
+    session = _get_session()
     for _ in range(retries + 1):
         try:
-            r = requests.get(url, timeout=timeout,
-                             headers={"User-Agent": "Mozilla/5.0"})
+            r = session.get(url, timeout=timeout)
             if r.status_code == 200 and r.content:
                 return r.content
         except Exception:  # noqa: BLE001
@@ -487,7 +500,7 @@ def _to_png(data, size):
         return None
 
 
-def embed_avatars(input_path, output_path, avatar_size=50, max_workers=20,
+def embed_avatars(input_path, output_path, avatar_size=50, max_workers=40,
                   progress=None, cancel=None, phase=None):
     """下载表格中「头像」列的所有图片，嵌入到输出 xlsx 的最后一列，并删除链接列。
 
