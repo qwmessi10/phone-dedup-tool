@@ -2,6 +2,9 @@
 
 一个用于**海量手机号数据去重、清洗、提取**的 Windows 桌面软件。界面现代简洁，针对**百万级**数据做了深度性能优化。
 
+> 项目仓库：https://github.com/qwmessi10/phone-dedup-tool
+> 客户直接下载 exe：https://github.com/qwmessi10/phone-dedup-tool/releases/download/latest/PhoneDedupTool.exe
+
 ## 功能一览
 
 | 功能 | 说明 |
@@ -29,6 +32,18 @@
 ### 方式二：打包成独立 exe
 
 双击运行 `build_windows.bat`，打包完成后 exe 位于 `dist\PhoneDedupTool.exe`（可重命名为中文名，如「手机号去重工具.exe」），无需安装 Python 即可直接运行。
+
+### 方式三（推荐给客户）：直接下载已打包好的 exe
+
+本项目已接入 **GitHub Actions 云端自动打包**（`.github/workflows/build.yml`）：每次推送代码到 `main` 分支，都会自动在云端 Windows 环境构建出 exe 并发布，客户无需安装任何环境，下载双击即用。
+
+**客户下载地址：**
+
+```
+https://github.com/qwmessi10/phone-dedup-tool/releases/download/latest/PhoneDedupTool.exe
+```
+
+> 首次运行若 Windows SmartScreen 弹窗，点「更多信息 → 仍要运行」即可（未签名软件的正常提示）。
 
 ## 性能说明（实测，macOS / Python 3.13）
 
