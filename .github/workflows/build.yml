@@ -26,17 +26,26 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
-      - name: Build EXE
+      # 文件夹版（--onedir）：启动时不需要解压任何文件，彻底避免
+      # "Failed to extract ... decompression resulted in return code -3" 类报错
+      - name: Build folder (onedir)
         run: >
-          pyinstaller --noconfirm --clean --onefile --windowed
+          pyinstaller --noconfirm --clean --windowed
           --name PhoneDedupTool
           --hidden-import openpyxl --hidden-import xlrd
           --hidden-import requests --hidden-import PIL
           --exclude-module PIL.AvifImagePlugin
           main.py
 
+      - name: Zip folder build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/PhoneDedupTool" -DestinationPath "dist/PhoneDedupTool-win64.zip" -Force
+          Get-ChildItem dist
+
       - name: Publish release (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          files: dist/PhoneDedupTool.exe
+          files: |
+            dist/PhoneDedupTool-win64.zip

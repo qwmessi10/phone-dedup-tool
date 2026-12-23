@@ -44,7 +44,20 @@
 https://github.com/qwmessi10/phone-dedup-tool/releases/download/latest/PhoneDedupTool.exe
 ```
 
-> 首次运行若 Windows SmartScreen 弹窗，点「更多信息 → 仍要运行」即可（未签名软件的正常提示）。
+**客户下载地址：**
+
+```
+https://github.com/qwmessi10/phone-dedup-tool/releases/download/latest/PhoneDedupTool-win64.zip
+```
+
+**使用方式（重要）：**
+1. 下载 `PhoneDedupTool-win64.zip` 后**完整解压**到一个文件夹（不要直接在压缩包里双击）；
+2. 进入解压出的 `PhoneDedupTool` 文件夹，双击 `PhoneDedupTool.exe` 即可运行；
+3. 整个文件夹请**不要拆开**（`_internal` 等文件夹必须和 exe 放在一起）。
+
+> 说明：软件采用「文件夹版」打包，启动时**无需解压临时文件**，可避免被杀毒软件拦截导致
+> 「Failed to extract ... return code -3」的启动报错。首次运行若 SmartScreen 弹窗，
+> 点「更多信息 → 仍要运行」即可。
 
 ## 性能说明（实测，macOS / Python 3.13）
 
