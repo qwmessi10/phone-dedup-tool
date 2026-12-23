@@ -406,6 +406,10 @@ class MainWindow(QMainWindow):
         self.merge_dedup = QCheckBox("合并后去重（移除重复行，保留首次出现的顺序）")
         self.merge_dedup.setChecked(True)
         cl2.addWidget(self.merge_dedup)
+        self.merge_normalize = QCheckBox(
+            "忽略号码里的非数字字符（+ 号、空格、横杠等只按数字比对）")
+        self.merge_normalize.setChecked(True)
+        cl2.addWidget(self.merge_normalize)
         enc_row = QHBoxLayout()
         enc_row.addWidget(QLabel("输入编码"))
         self.merge_enc = self._encoding_combo()
@@ -450,6 +454,7 @@ class MainWindow(QMainWindow):
         self.merge_out.setText(out)
         self.merge_run.start(core.merge_files, paths, out,
                              dedup=self.merge_dedup.isChecked(),
+                             normalize=self.merge_normalize.isChecked(),
                              encoding=self.merge_enc.currentData())
 
     # ------------------------------------------------------------------ #
@@ -650,6 +655,10 @@ class MainWindow(QMainWindow):
         self.diff_dedup_a = QCheckBox("A 文件内部也去重（保证结果每行唯一）")
         self.diff_dedup_a.setChecked(True)
         cl3.addWidget(self.diff_dedup_a)
+        self.diff_normalize = QCheckBox(
+            "忽略号码里的非数字字符（+ 号、空格、横杠等只按数字比对）")
+        self.diff_normalize.setChecked(True)
+        cl3.addWidget(self.diff_normalize)
         hint = QLabel("结果 = A − B：保留 A 中存在、但 B 中不存在的行。")
         hint.setObjectName("hint")
         cl3.addWidget(hint)
@@ -675,7 +684,8 @@ class MainWindow(QMainWindow):
         out = self.diff_out.text().strip() or self._auto_output(a, "_deduped.txt")
         self.diff_out.setText(out)
         self.diff_run.start(core.diff_files, a, b, out,
-                            dedup_within_a=self.diff_dedup_a.isChecked())
+                            dedup_within_a=self.diff_dedup_a.isChecked(),
+                            normalize=self.diff_normalize.isChecked())
 
     # ------------------------------------------------------------------ #
     # 页 5：头像嵌入

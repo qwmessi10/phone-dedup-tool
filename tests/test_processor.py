@@ -143,6 +143,38 @@ def main():
           f"输出 {r['kept']} 行 -> {got}")
     print("  ✓ 差集去重正确（剔除 B 中数据 + A 内部去重）")
 
+    # 6. 号码归一化容错：B 里带 + 号 / 空格 / 横杠 / 全角，也要能去掉 A 里的纯数字
+    da2 = os.path.join(TMP, "diff_norm_a.txt")
+    db2 = os.path.join(TMP, "diff_norm_b.txt")
+    with open(da2, "w", encoding="utf-8") as f:
+        f.write("4915141652433\n491622572304\n4916097285006\n13800138000\n")
+    with open(db2, "w", encoding="utf-8") as f:
+        f.write("+4915141652433\n4916 2257 2304\n4916-0972-85006\n１３８００１３８０００\n")
+    dout2 = os.path.join(TMP, "diff_norm_out.txt")
+    r = core.diff_files(da2, db2, dout2, normalize=True)
+    got2 = open(dout2, encoding="utf-8").read().splitlines()
+    assert got2 == [], f"归一化差集结果错误: {got2}"
+    print(f"\n[差集-号码归一化] 输出 {got2}（+号/空格/横杠/全角均能匹配，全部去掉）")
+    print("  ✓ 归一化差集正确")
+
+    # 关闭归一化时应按原样精确比对（不误伤）
+    r = core.diff_files(da2, db2, dout2, normalize=False)
+    got3 = open(dout2, encoding="utf-8").read().splitlines()
+    assert got3 == ["4915141652433", "491622572304", "4916097285006", "13800138000"], got3
+    print("  ✓ 关闭归一化回退为精确比对正确")
+
+    # 合并去重也支持归一化
+    ma = os.path.join(TMP, "m_a.txt")
+    mb = os.path.join(TMP, "m_b.txt")
+    open(ma, "w", encoding="utf-8").write("4915141652433\n")
+    open(mb, "w", encoding="utf-8").write("+4915141652433\n")
+    mout = os.path.join(TMP, "m_out.txt")
+    r = core.merge_files([ma, mb], mout, dedup=True, normalize=True)
+    got4 = open(mout, encoding="utf-8").read().splitlines()
+    assert got4 == ["4915141652433"], f"合并归一化去重错误: {got4}"
+    print("\n[合并-号码归一化去重] +4915... 与 4915... 视为重复")
+    print("  ✓ 合并归一化去重正确")
+
     print("\n===== 全部测试通过 =====")
 
 

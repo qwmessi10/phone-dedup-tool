@@ -20,6 +20,7 @@ import os
 import random
 import re
 import threading
+import unicodedata
 
 # 某些 CSV 单元格可能极长，放宽字段长度上限
 csv.field_size_limit(2 ** 31 - 1)
@@ -84,6 +85,21 @@ def _check_cancel(cancel):
         raise Cancelled()
 
 
+def _norm_key(s: str) -> str:
+    """号码归一化：只保留 ASCII 数字，用于容错比对。
+
+    忽略 + 号、空格、横杠、括号、全角字符等一切非数字内容，
+    例如 '+4915216743193' / '4915216743193' / '4915 2167 43193'
+    归一化后都是 '4915216743193'。
+    若该行不含任何数字（普通文本），则退化为原始文本本身，不影响文本去重。
+    """
+    if s.isascii() and s.isdigit():  # 常见情况：纯数字，快速返回
+        return s
+    norm = unicodedata.normalize("NFKC", s)
+    digits = "".join(ch for ch in norm if "0" <= ch <= "9")
+    return digits if digits else s
+
+
 def _cell_to_text(val) -> str:
     """把 Excel 单元格值安全转为文本；整数型浮点避免出现 1.38e+10 / .0。"""
     if val is None:
@@ -102,9 +118,13 @@ def _cell_to_text(val) -> str:
 # --------------------------------------------------------------------------- #
 # 1. 多文件合并（可选去重）
 # --------------------------------------------------------------------------- #
-def merge_files(paths, output, dedup=False, encoding="auto",
+def merge_files(paths, output, dedup=False, normalize=True, encoding="auto",
                 progress=None, cancel=None, phase=None):
-    """把多个 txt 合并为一个；dedup=True 时按行去重（保留首次出现顺序）。"""
+    """把多个 txt 合并为一个；dedup=True 时按行去重（保留首次出现顺序）。
+
+    normalize=True 时按「号码归一化」比对（忽略 + 号、空格、横杠等非数字字符），
+    例如 '+4915216743193' 与 '4915216743193' 视为重复；不含数字的行按原文比对。
+    """
     seen = set()
     processed = 0
     written = 0
@@ -126,10 +146,11 @@ def merge_files(paths, output, dedup=False, encoding="auto",
                         continue
                     processed += 1
                     if dedup:
-                        if s in seen:
+                        key = _norm_key(s) if normalize else s
+                        if key in seen:
                             removed += 1
                             continue
-                        seen.add(s)
+                        seen.add(key)
                     buf.append(s)
                     written += 1
                     if len(buf) >= _WRITE_BATCH:
@@ -343,21 +364,26 @@ def _extract_xls(path, output, skip_header, progress, cancel, phase):
 # --------------------------------------------------------------------------- #
 # 4. 差集去重：A（待去重）− B（总库）
 # --------------------------------------------------------------------------- #
-def diff_files(file_a, file_b, output, dedup_within_a=True, encoding="auto",
-               progress=None, cancel=None, phase=None):
+def diff_files(file_a, file_b, output, dedup_within_a=True, normalize=True,
+               encoding="auto", progress=None, cancel=None, phase=None):
     """求差集：输出 A 中存在、但 B 中不存在的行。
 
     file_a : 待去重文件（A）
     file_b : 总库文件（B）
     dedup_within_a : True 时 A 内部也去重，保证结果行唯一
+    normalize : True 时按「号码归一化」比对（忽略 + 号、空格、横杠等非数字字符），
+                例如 B 里的 '+4915216743193' 也能去掉 A 里的 '4915216743193'；
+                不含数字的行按原文比对。输出仍保留 A 的原始写法。
     """
+    keyfn = _norm_key if normalize else (lambda x: x)
+
     if phase:
         phase("正在加载总库文件（B）...")
     total = set()
     b_loaded = 0
     for line in iter_lines(file_b, encoding):
         _check_cancel(cancel)
-        total.add(line)
+        total.add(keyfn(line))
         b_loaded += 1
         if progress and b_loaded % 500000 == 0:
             progress(b_loaded, 0)
@@ -373,11 +399,12 @@ def diff_files(file_a, file_b, output, dedup_within_a=True, encoding="auto",
         for line in iter_lines(file_a, encoding):
             _check_cancel(cancel)
             a_processed += 1
-            if line in total:
+            key = keyfn(line)
+            if key in total:
                 continue
-            if dedup_within_a and line in seen:
+            if dedup_within_a and key in seen:
                 continue
-            seen.add(line)
+            seen.add(key)
             kept += 1
             buf.append(line)
             if len(buf) >= _WRITE_BATCH:
