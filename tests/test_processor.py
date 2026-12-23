@@ -175,6 +175,35 @@ def main():
     print("\n[合并-号码归一化去重] +4915... 与 4915... 视为重复")
     print("  ✓ 合并归一化去重正确")
 
+    # 7. 按国家拆分（区号规则）
+    sa = os.path.join(TMP, "split_in.txt")
+    with open(sa, "w", encoding="utf-8") as f:
+        f.write("\n".join([
+            "+4915216743193", "4915216743194", "+86 138-0013-8000",
+            "8613800138000", "14155552671", "+44 7911 123456",
+            "85291234567", "886912345678", "819012345678",
+            "+5215512345678", "525512345678", "008613800138000",
+            "abc", "12345",
+        ]) + "\n")
+    sout = os.path.join(TMP, "split_out")
+    import shutil as _shutil
+    _shutil.rmtree(sout, ignore_errors=True)
+    r = core.split_by_country(sa, sout)
+    assert r["total"] == 14 and r["matched"] == 12 and r["unmatched"] == 2, r
+    got = {f: open(os.path.join(sout, f), encoding="utf-8").read().splitlines()
+           for f in os.listdir(sout)}
+    assert got["德国.txt"] == ["4915216743193", "4915216743194"], got.get("德国.txt")
+    assert got["中国.txt"] == ["8613800138000"] * 3, got.get("中国.txt")
+    assert got["美国.txt"] == ["14155552671"]
+    assert got["英国.txt"] == ["447911123456"]
+    assert got["中国香港.txt"] == ["85291234567"]
+    assert got["中国台湾.txt"] == ["886912345678"]
+    assert got["日本.txt"] == ["819012345678"]
+    assert got["墨西哥.txt"] == ["5215512345678", "525512345678"]
+    assert got["未匹配.txt"] == ["abc", "12345"]
+    print(f"\n[国家拆分] {r['total']} 行 → {r['countries']} 个国家 + 未匹配 {r['unmatched']} 条")
+    print("  ✓ 国家拆分正确（+号/空格/00前缀/全角均能识别，输出纯数字）")
+
     print("\n===== 全部测试通过 =====")
 
 

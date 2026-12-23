@@ -626,3 +626,128 @@ def embed_avatars(input_path, output_path, avatar_size=50, max_workers=40,
     return {"total_rows": total, "with_avatar": with_avatar,
             "downloaded": with_avatar - failed, "failed": failed,
             "avatar_col": header[avatar_col], "output": output_path}
+
+
+# --------------------------------------------------------------------------- #
+# 6. 按国家拆分手机号（依据区号规则 area_code.RULES）
+# --------------------------------------------------------------------------- #
+_COUNTRY_RULES = None
+
+
+def _country_rules():
+    """加载区号规则：按首位数字分组、组内按区号从长到短排序（最长前缀优先）。"""
+    global _COUNTRY_RULES
+    if _COUNTRY_RULES is None:
+        from phonetool.core.area_code import RULES
+        by_first = {}
+        for r in RULES:
+            code_digits = r["code"].lstrip("+")
+            by_first.setdefault(code_digits[0], []).append(
+                (code_digits, set(r["lens"]), r["country"], r["code"]))
+        for lst in by_first.values():
+            lst.sort(key=lambda x: -len(x[0]))
+        _COUNTRY_RULES = by_first
+    return _COUNTRY_RULES
+
+
+def _digits_only(s: str) -> str:
+    """提取纯数字（全角转半角后保留 0-9），并以 00 开头时去掉 00 国际前缀。"""
+    norm = unicodedata.normalize("NFKC", s)
+    digits = "".join(ch for ch in norm if "0" <= ch <= "9")
+    if digits.startswith("00"):
+        digits = digits[2:]
+    return digits
+
+
+def match_country(raw: str):
+    """把一行号码匹配到国家，返回 (country, code) 或 (None, None)。
+
+    规则：去掉所有非数字字符（+ 号、空格、横杠、全角等）；若以 00 开头则去掉 00
+    （国际前缀写法）；然后按区号从长到短匹配，且「去掉区号后的长度」必须在该
+    区号的允许长度列表里。
+    """
+    digits = _digits_only(raw)
+    if not digits:
+        return None, None
+    for code_digits, lens, country, code in _country_rules().get(digits[0], ()):
+        if digits.startswith(code_digits):
+            rest_len = len(digits) - len(code_digits)
+            if rest_len in lens:
+                return country, code
+    return None, None
+
+
+def _safe_filename(name: str) -> str:
+    """把国家名转成合法的 Windows 文件名。"""
+    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "未知"
+
+
+def split_by_country(input_path, output_dir, encoding="auto",
+                     progress=None, cancel=None, phase=None):
+    """按国家把 txt 手机号文件拆分为多个 txt（每个国家一个文件）。
+
+    - 每行一个手机号（可带 +、空格等，自动去掉非数字，输出统一为纯数字）
+    - 输出目录 output_dir 下生成 <国家名>.txt；匹配不上的写入 未匹配.txt
+    - 不去重，原样拆分（每行一条）
+    - 返回：{"total", "matched", "unmatched", "countries", "files", "output"}
+    """
+    if phase:
+        phase("正在匹配国家...")
+    _country_rules()
+    os.makedirs(output_dir, exist_ok=True)
+
+    buckets = {}      # country -> [纯数字号码, ...]
+    unmatched = []
+    total = 0
+    matched = 0
+
+    for line in iter_lines(input_path, encoding):
+        _check_cancel(cancel)
+        total += 1
+        digits = _digits_only(line)
+        if not digits:
+            unmatched.append(line)          # 全是符号/文字的行，原样放未匹配
+            continue
+        country, _code = match_country(line)
+        if country is None:
+            unmatched.append(digits)
+        else:
+            buckets.setdefault(country, []).append(digits)
+            matched += 1
+        if progress and total % 200000 == 0:
+            progress(total, matched)
+
+    if phase:
+        phase("正在写出各国文件...")
+    files = []
+    for country in sorted(buckets):
+        _check_cancel(cancel)
+        nums = buckets[country]
+        fname = _safe_filename(country) + ".txt"
+        _write_lines(os.path.join(output_dir, fname), nums)
+        files.append((country, fname, len(nums)))
+
+    if unmatched:
+        _write_lines(os.path.join(output_dir, "未匹配.txt"), unmatched)
+        files.append(("未匹配", "未匹配.txt", len(unmatched)))
+
+    return {
+        "total": total,
+        "matched": matched,
+        "unmatched": len(unmatched),
+        "countries": len(buckets),
+        "files": files,
+        "output": output_dir,
+    }
+
+
+def _write_lines(path, lines):
+    with open(path, "w", encoding=_OUT_ENCODING, buffering=1024 * 1024,
+              newline="\n") as out:
+        buf = []
+        for s in lines:
+            buf.append(str(s))
+            if len(buf) >= _WRITE_BATCH:
+                _write_buf(out, buf)
+        if buf:
+            _write_buf(out, buf)

@@ -175,7 +175,7 @@ class RunControls:
         path = self.output_edit.text().strip()
         if not path:
             return
-        directory = os.path.dirname(os.path.abspath(path))
+        directory = path if os.path.isdir(path) else os.path.dirname(os.path.abspath(path))
         _open_in_os(directory)
 
     def _set_status(self, text: str, obj: str):
@@ -204,11 +204,24 @@ class RunControls:
             lines.append(f"头像链接数：{r['with_avatar']:,}")
             lines.append(f"成功下载：{r['downloaded']:,}")
             lines.append(f"下载失败：{r['failed']:,}")
+        elif "matched" in r:
+            lines.append(f"读取号码：{r['total']:,}")
+            lines.append(f"已识别：{r['matched']:,}")
+            lines.append(f"未匹配：{r['unmatched']:,}")
+            lines.append(f"涉及国家/地区：{r['countries']} 个")
+            files = sorted(r.get("files", []), key=lambda x: -x[2])
+            top = [f for f in files if f[0] != "未匹配"][:8]
+            if top:
+                lines.append("")
+                lines.append("前几个国家：")
+                for _c, _f, n in top:
+                    lines.append(f"  {_f}  {n:,} 条")
         else:
             lines.append(f"读取行数：{r.get('processed', 0):,}")
             lines.append(f"输出行数：{r.get('kept', 0):,}")
         lines.append("")
-        lines.append(f"输出文件：\n{out}")
+        label = "输出文件夹" if os.path.isdir(out) else "输出文件"
+        lines.append(f"{label}：\n{out}")
         return "\n".join(lines)
 
 
@@ -269,7 +282,7 @@ class MainWindow(QMainWindow):
         self._nav_btns = []
         nav_items = [("合并文件", "合并多个 txt"), ("清洗整理", "正则 / 排序 / 乱序"),
                      ("提取首列", "xlsx / csv 第一列"), ("差集去重", "A − B 去重"),
-                     ("头像嵌入", "下载头像到最后一列")]
+                     ("头像嵌入", "下载头像到最后一列"), ("国家拆分", "按区号分国家")]
         for text, _desc in nav_items:
             btn = QPushButton(text)
             btn.setObjectName("navBtn")
@@ -301,6 +314,7 @@ class MainWindow(QMainWindow):
             "extract": self._build_extract_page(),
             "diff": self._build_diff_page(),
             "avatar": self._build_avatar_page(),
+            "country": self._build_country_page(),
         }
         for page in self.pages.values():
             self.content_lay.addWidget(page)
@@ -317,7 +331,7 @@ class MainWindow(QMainWindow):
         self._switch(0)
 
     def _switch(self, idx: int):
-        key = ["merge", "clean", "extract", "diff", "avatar"][idx]
+        key = ["merge", "clean", "extract", "diff", "avatar", "country"][idx]
         for k, page in self.pages.items():
             page.setVisible(k == key)
 
@@ -757,6 +771,62 @@ class MainWindow(QMainWindow):
         workers = int(self.avatar_workers.currentData())
         self.avatar_run.start(core.embed_avatars, src, out,
                               avatar_size=size, max_workers=workers)
+
+    # ------------------------------------------------------------------ #
+    # 页 6：按国家拆分
+    # ------------------------------------------------------------------ #
+    def _build_country_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        self._page_header("国家拆分", "上传一个 txt（每行一个手机号），按区号规则拆分成多个国家文件。", lay)
+
+        card, cl = self._card("输入文件（txt，每行一个手机号）")
+        self.country_in = DropLineEdit()
+        self.country_in.fileDropped.connect(self.country_in.setText)
+        self._with_browse(self.country_in, cl, TXT_FILTER)
+        lay.addWidget(card)
+
+        card2, cl2 = self._card("输出文件夹")
+        self.country_out = QLineEdit()
+        self.country_out.setPlaceholderText("留空则自动生成到输入文件同目录的「按国家拆分」文件夹")
+        browse = QPushButton("浏览…")
+        browse.setObjectName("ghost")
+        browse.clicked.connect(self._pick_output_dir)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.country_out, 1)
+        row.addWidget(browse)
+        cl2.addLayout(row)
+        hint = QLabel("说明：号码需带国家区号（如 8613800138000 或 +8613800138000）。"
+                      "每个国家生成一个 <国家名>.txt（纯数字，已去掉 + 号和空格），"
+                      "匹配不上的号码放到 未匹配.txt。")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        cl2.addWidget(hint)
+        lay.addWidget(card2)
+
+        self.country_run = RunControls("开始拆分", self.country_out)
+        self.country_run.run_btn.clicked.connect(self._run_country)
+        lay.addWidget(self.country_run.widget)
+        lay.addStretch(1)
+        return page
+
+    def _pick_output_dir(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "选择输出文件夹", self.country_out.text().strip() or "")
+        if d:
+            self.country_out.setText(d)
+
+    def _run_country(self):
+        src = self.country_in.text().strip()
+        if not src:
+            QMessageBox.warning(self, "提示", "请先选择输入文件。")
+            return
+        out = self.country_out.text().strip() or self._auto_output(src, "_按国家拆分")
+        self.country_out.setText(out)
+        self.country_run.start(core.split_by_country, src, out)
 
     # -- 通用 ------------------------------------------------------------------ #
     @staticmethod

@@ -7,8 +7,10 @@ from phonetool.core.processor import (
     embed_avatars,
     extract_first_column,
     iter_lines,
+    match_country,
     merge_files,
     sniff_encoding,
+    split_by_country,
 )
 
 __all__ = [
@@ -18,6 +20,8 @@ __all__ = [
     "embed_avatars",
     "extract_first_column",
     "iter_lines",
+    "match_country",
     "merge_files",
     "sniff_encoding",
+    "split_by_country",
 ]
